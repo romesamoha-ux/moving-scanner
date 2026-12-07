@@ -1,29 +1,35 @@
-const CACHE = 'mp-v8-cache';
+const V = 'mp-v8';
+const CORE = ['./', 'scanner.html', 'manifest.json'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.add('./scanner.html')).then(() => self.skipWaiting()));
+  self.skipWaiting();
+  e.waitUntil(caches.open(V).then(c =>
+    Promise.all(CORE.map(u => c.add(new Request(u, { cache: 'reload' })).catch(() => {})))
+  ));
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-    .then(() => self.clients.claim())
-  );
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== V).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  if (e.request.mode === 'navigate' || e.request.url.includes('scanner.html')) {
-    e.respondWith(
-      fetch(e.request, { cache: 'no-store' })
-        .then(res => {
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone));
-          return res;
-        })
-        .catch(() => caches.match(e.request).then(res => res || caches.match('./scanner.html')))
-    );
-    return;
-  }
-  e.respondWith(caches.match(e.request).then(res => res || fetch(e.request)));
+  e.respondWith((async () => {
+    try {
+      const r = await fetch(e.request, { cache: 'no-store' });
+      if (r && (r.ok || r.type === 'opaque')) {
+        const c = await caches.open(V);
+        c.put(e.request, r.clone());
+      }
+      return r;
+    } catch (err) {
+      const c = await caches.match(e.request, { ignoreSearch: true });
+      if (c) return c;
+      throw err;
+    }
+  })());
 });
